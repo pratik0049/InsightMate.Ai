@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { DndProvider } from 'react-dnd';
-import api from '../../utils/axios';
+import api from '../../api/axios';
 import { HTML5Backend } from 'react-dnd-html5-backend';
 import DataView from './components/DataView';
 import SavedDashboardsPanel from './components/SavedDashboardsPanel';

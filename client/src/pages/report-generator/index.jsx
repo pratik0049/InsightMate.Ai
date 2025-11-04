@@ -4,7 +4,7 @@ import ReportPreview from './components/ReportPreview';
 import ReportToolbar from './components/ReportToolbar';
 import GenerationProgress from './components/GenerationProgress';
 import NotificationBanner from '../../components/ui/NotificationBanner';
-import api from '../../utils/axios';
+import api from '../../api/axios';
 import { loadReportContext, buildReportContext, saveReportContext } from '../../utils/report';
 
 const ReportGenerator = () => {

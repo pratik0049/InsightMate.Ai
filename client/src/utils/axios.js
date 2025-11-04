@@ -3,12 +3,13 @@ import axios from 'axios';
 // API base URL configuration
 // Development: use empty baseURL so requests use their provided paths (e.g., '/api/...')
 // This lets Vite proxy handle '/api' without duplicating '/api'.
-// Production: use VITE_API_URL if provided, otherwise default to 127.0.0.1:8000
+// Production: use VITE_API_URL if provided (preferred in Vite). Also accept REACT_APP_API_URL for compatibility.
+// Avoid hardcoding localhost in production; fall back to relative '/api' (empty baseURL) if none provided.
 const isDev = import.meta.env.DEV;
-const envUrl = (import.meta.env.VITE_API_URL || '').trim();
-const BASE_URL = isDev
-  ? ''
-  : (envUrl || 'http://127.0.0.1:8000');
+const fromVite = (import.meta.env.VITE_API_URL || import.meta.env.REACT_APP_API_URL || '').trim();
+const fromWindow = (typeof window !== 'undefined' && (window.REACT_APP_API_URL || window.API_URL)) ? (window.REACT_APP_API_URL || window.API_URL) : '';
+const envUrl = (fromVite || fromWindow || '').trim();
+const BASE_URL = isDev ? '' : (envUrl || '');
 console.log('API Base URL:', BASE_URL, '(dev:', isDev, ')');
 
 // Create axios instance with default config

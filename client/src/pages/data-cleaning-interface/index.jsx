@@ -1,7 +1,7 @@
 // Data Cleaning Interface with upload + EDA + cleaning (dark theme)
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import api from '../../utils/axios';
+import api from '../../api/axios';
 import { motion, AnimatePresence } from 'framer-motion';
 import Header from '../../components/ui/Header';
 import DataSummaryBanner from './components/DataSummaryBanner';

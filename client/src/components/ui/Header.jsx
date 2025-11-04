@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import Icon from '../AppIcon';
-import api from '../../utils/axios';
+import api from '../../api/axios';
 
 const Header = () => {
   const location = useLocation();

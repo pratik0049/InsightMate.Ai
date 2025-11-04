@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import api from '../../utils/axios';
+import api from '../../api/axios';
 
 const PageSize = 200;
 

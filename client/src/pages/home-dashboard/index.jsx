@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import api from '../../utils/axios';
+import api from '../../api/axios';
 import Header from '../../components/ui/Header';
 import FileUploadZone from './components/FileUploadZone';
 import RecentFilesPanel from './components/RecentFilesPanel';

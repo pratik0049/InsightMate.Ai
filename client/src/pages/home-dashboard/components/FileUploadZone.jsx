@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import api from '../../../utils/axios';
+import api from '../../../api/axios';
 import Icon from '../../../components/AppIcon';
 import Button from '../../../components/ui/Button';
 import { useNavigate } from 'react-router-dom';

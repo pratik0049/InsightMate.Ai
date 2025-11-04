@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import api from '../../../utils/axios';
+import api from '../../../api/axios';
 
 const UploadPanel = ({ onUploaded }) => {
   const inputRef = useRef(null);

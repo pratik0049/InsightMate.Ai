@@ -3,7 +3,7 @@ import { Sparkles, Plus, Menu, FileSpreadsheet, Loader2 } from 'lucide-react';
 import ChatInput from './components/ChatInput';
 import ConversationSidebar from './components/ConversationSidebar';
 import MessageBubble from './components/MessageBubble';
-import api from '../../utils/axios';
+import api from '../../api/axios';
 
 // Typing Indicator Component
 const TypingIndicator = () => (
