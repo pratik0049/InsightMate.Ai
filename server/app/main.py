@@ -84,14 +84,13 @@ async def root():
 @app.get("/health")
 async def health():
     return {"status": "ok", "version": "1.0.0"}
-
 # Run the application
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(
-        app, 
-        host="0.0.0.0",  # Bind to all interfaces
-        port=Config.PORT,
+        app,
+        host="0.0.0.0",  # Bind to all interfaces for Render
+        port=int(Config.PORT),  # Ensure it's an integer
         log_level="info",
-        reload=True  # Enable auto-reload for development
+        reload=False  # Disable reload for production
     )
