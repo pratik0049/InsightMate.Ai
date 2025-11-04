@@ -1,0 +1,836 @@
+## API Endpoints
+
+### app/api/v1/endpoints/auth.py
+
+```python
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.security import OAuth2PasswordRequestForm
+from datetime import timedelta
+from app.schemas.user import UserCreate, UserResponse, Token
+from app.services.user_service import UserService
+from app.api.deps import get_user_service, get_current_user
+from app.core.security import create_access_token
+from app.core.exceptions import UserAlreadyExistsException, InvalidCredentialsException
+from app.config.settings import settings
+
+router = APIRouter()
+
+
+@router.post("/register", response_model=UserResponse)
+async def register(
+    user_data: UserCreate,
+    user_service: UserService = Depends(get_user_service)
+):
+    """Register a new user"""
+    try:
+        return await user_service.create_user(user_data)
+    except UserAlreadyExistsException as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
+
+
+@router.post("/login", response_model=Token)
+async def login(
+    form_data: OAuth2PasswordRequestForm = Depends(),
+    user_service: UserService = Depends(get_user_service)
+):
+    """Login user and return access token"""
+    user = await user_service.authenticate_user(form_data.username, form_data.password)
+    if not user:
+        raise InvalidCredentialsException()
+    
+    access_token_expires = timedelta(minutes=settings.access_token_expire_minutes)
+    access_token = create_access_token(
+        subject=user.email, expires_delta=access_token_expires
+    )
+    
+    return {
+        "access_token": access_token,
+        "token_type": "bearer"
+    }
+
+
+@router.get("/me", response_model=UserResponse)
+async def get_current_user_info(
+    current_user = Depends(get_current_user)
+):
+    """Get current user information"""
+    return current_user
+
+
+@router.post("/refresh", response_model=Token)
+async def refresh_token(
+    current_user = Depends(get_current_user)
+):
+    """Refresh access token"""
+    access_token_expires = timedelta(minutes=settings.access_token_expire_minutes)
+    access_token = create_access_token(
+        subject=current_user.email, expires_delta=access_token_expires
+    )
+    
+    return {
+        "access_token": access_token,
+        "token_type": "bearer"
+    }
+```
+
+### app/api/v1/endpoints/files.py
+
+```python
+from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, Request, Query
+from typing import List, Optional
+from app.schemas.file import FileUploadResponse, FileInfoResponse, RecentFilesResponse
+from app.services.file_service import FileService
+from app.api.deps import get_file_service, get_current_user
+from app.core.exceptions import (
+    FileNotFoundException, 
+    FileTooLargeException, 
+    UnsupportedFileTypeException
+)
+
+router = APIRouter()
+
+
+@router.post("/upload", response_model=FileUploadResponse)
+async def upload_file(
+    request: Request,
+    file: UploadFile = File(...),
+    file_service: FileService = Depends(get_file_service),
+    current_user = Depends(get_current_user)
+):
+    """Upload a data file (CSV or Excel)"""
+    try:
+        return await file_service.upload_file(
+            file=file,
+            user_id=str(current_user.id),
+            upload_ip=request.client.host,
+            user_agent=request.headers.get("user-agent")
+        )
+    except (FileTooLargeException, UnsupportedFileTypeException) as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
+    except Exception as e:
+        raise HTTPException(
+            status_code=500, 
+            detail=f"File upload failed: {str(e)}"
+        )
+
+
+@router.get("/session/{session_id}", response_model=FileInfoResponse)
+async def get_file_info(
+    session_id: str,
+    file_service: FileService = Depends(get_file_service),
+    current_user = Depends(get_current_user)
+):
+    """Get file information by session ID"""
+    file_info = await file_service.get_file_by_session_id(session_id, str(current_user.id))
+    if not file_info:
+        raise FileNotFoundException()
+    return file_info
+
+
+@router.get("/recent", response_model=RecentFilesResponse)
+async def get_recent_files(
+    limit: int = Query(default=10, ge=1, le=50),
+    file_service: FileService = Depends(get_file_service),
+    current_user = Depends(get_current_user)
+):
+    """Get user's recent files"""
+    return await file_service.get_recent_files(str(current_user.id), limit)
+
+
+@router.delete("/session/{session_id}")
+async def delete_file(
+    session_id: str,
+    file_service: FileService = Depends(get_file_service),
+    current_user = Depends(get_current_user)
+):
+    """Delete a file"""
+    try:
+        success = await file_service.delete_file(session_id, str(current_user.id))
+        if not success:
+            raise FileNotFoundException()
+        return {"message": "File deleted successfully"}
+    except FileNotFoundException as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
+
+
+@router.get("/stats")
+async def get_file_stats(
+    file_service: FileService = Depends(get_file_service),
+    current_user = Depends(get_current_user)
+):
+    """Get user's file statistics"""
+    recent_files = await file_service.get_recent_files(str(current_user.id), 100)
+    
+    total_size = sum(file.file_size for file in recent_files.files)
+    total_rows = sum(file.total_rows or 0 for file in recent_files.files)
+    
+    return {
+        "total_files": recent_files.total_count,
+        "total_size": total_size,
+        "total_rows": total_rows,
+        "storage_used_gb": round(total_size / (1024**3), 2)
+    }
+```
+
+### app/api/v1/endpoints/users.py
+
+```python
+from fastapi import APIRouter, Depends, HTTPException
+from app.schemas.user import UserUpdate, UserResponse
+from app.services.user_service import UserService
+from app.api.deps import get_user_service, get_current_user
+from app.core.exceptions import UserNotFoundException
+
+router = APIRouter()
+
+
+@router.put("/me", response_model=UserResponse)
+async def update_current_user(
+    user_update: UserUpdate,
+    user_service: UserService = Depends(get_user_service),
+    current_user = Depends(get_current_user)
+):
+    """Update current user information"""
+    try:
+        return await user_service.update_user(str(current_user.id), user_update)
+    except UserNotFoundException as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
+
+
+@router.get("/me/stats")
+async def get_user_stats(
+    current_user = Depends(get_current_user)
+):
+    """Get current user statistics"""
+    return {
+        "total_files": current_user.total_files,
+        "total_rows": current_user.total_rows,
+        "models_built": current_user.models_built,
+        "reports_generated": current_user.reports_generated,
+        "storage_used": current_user.storage_used,
+        "storage_limit": current_user.storage_limit
+    }
+```
+
+### app/api/v1/api.py
+
+```python
+from fastapi import APIRouter
+from app.api.v1.endpoints import auth, files, users
+
+api_router = APIRouter()
+
+api_router.include_router(auth.router, prefix="/auth", tags=["authentication"])
+api_router.include_router(files.router, prefix="/files", tags=["files"])
+api_router.include_router(users.router, prefix="/users", tags=["users"])
+```
+
+## Main FastAPI Application
+
+### app/main.py
+
+```python
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import JSONResponse
+from fastapi.exception_handlers import http_exception_handler
+import logging
+from contextlib import asynccontextmanager
+
+from app.config.settings import settings
+from app.config.database import connect_to_mongo, close_mongo_connection
+from app.api.v1.api import api_router
+from app.core.exceptions import CustomHTTPException
+
+# Configure logging
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+)
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Application lifespan manager"""
+    # Startup
+    logger.info("Starting up InsightMate AI Backend...")
+    await connect_to_mongo()
+    logger.info("Application startup complete")
+    
+    yield
+    
+    # Shutdown
+    logger.info("Shutting down InsightMate AI Backend...")
+    await close_mongo_connection()
+    logger.info("Application shutdown complete")
+
+
+# Create FastAPI app
+app = FastAPI(
+    title=settings.app_name,
+    version=settings.app_version,
+    description="AI-powered data analysis platform backend API",
+    openapi_url=f"{settings.api_v1_str}/openapi.json",
+    docs_url=f"{settings.api_v1_str}/docs",
+    redoc_url=f"{settings.api_v1_str}/redoc",
+    lifespan=lifespan
+)
+
+# CORS middleware
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.allowed_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Trusted host middleware (optional, for production)
+if not settings.debug:
+    app.add_middleware(
+        TrustedHostMiddleware,
+        allowed_hosts=["localhost", "127.0.0.1", "*.your-domain.com"]
+    )
+
+
+# Custom exception handlers
+@app.exception_handler(CustomHTTPException)
+async def custom_http_exception_handler(request: Request, exc: CustomHTTPException):
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": exc.detail, "type": type(exc).__name__},
+        headers=exc.headers
+    )
+
+
+@app.exception_handler(HTTPException)
+async def custom_http_exception_handler(request: Request, exc: HTTPException):
+    return await http_exception_handler(request, exc)
+
+
+@app.exception_handler(500)
+async def internal_server_error_handler(request: Request, exc: Exception):
+    logger.error(f"Internal server error: {exc}", exc_info=True)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error", "type": "InternalServerError"}
+    )
+
+
+# Include API router
+app.include_router(api_router, prefix=settings.api_v1_str)
+
+
+# Health check endpoints
+@app.get("/")
+async def root():
+    """Root endpoint"""
+    return {
+        "message": "Welcome to InsightMate AI Backend",
+        "version": settings.app_version,
+        "status": "healthy"
+    }
+
+
+@app.get("/health")
+async def health_check():
+    """Health check endpoint"""
+    return {
+        "status": "healthy",
+        "version": settings.app_version,
+        "environment": "development" if settings.debug else "production"
+    }
+
+
+@app.get("/api/health")
+async def api_health_check():
+    """API health check endpoint"""
+    from app.config.database import db
+    
+    try:
+        # Test database connection
+        await db.client.admin.command('ping')
+        db_status = "connected"
+    except Exception as e:
+        db_status = f"error: {str(e)}"
+        
+    return {
+        "api": "healthy",
+        "database": db_status,
+        "version": settings.app_version
+    }
+```
+
+## Testing Setup
+
+### tests/conftest.py
+
+```python
+import pytest
+import asyncio
+from motor.motor_asyncio import AsyncIOMotorClient
+from fastapi.testclient import TestClient
+from app.main import app
+from app.config.settings import settings
+from app.config.database import db
+import os
+
+# Test database settings
+TEST_MONGODB_URL = "mongodb://localhost:27017"  # Use local MongoDB for testing
+TEST_DB_NAME = "test_insightmate_db"
+
+
+@pytest.fixture(scope="session")
+def event_loop():
+    """Create an instance of the default event loop for the test session."""
+    loop = asyncio.get_event_loop_policy().new_event_loop()
+    yield loop
+    loop.close()
+
+
+@pytest.fixture(scope="session")
+async def test_db():
+    """Create test database connection"""
+    client = AsyncIOMotorClient(TEST_MONGODB_URL)
+    database = client[TEST_DB_NAME]
+    
+    # Override the database connection
+    db.client = client
+    db.database = database
+    
+    yield database
+    
+    # Cleanup: Drop test database
+    await client.drop_database(TEST_DB_NAME)
+    client.close()
+
+
+@pytest.fixture
+def client():
+    """Create test client"""
+    with TestClient(app) as c:
+        yield c
+
+
+@pytest.fixture
+async def test_user_data():
+    """Test user data"""
+    return {
+        "email": "test@example.com",
+        "username": "testuser",
+        "full_name": "Test User",
+        "password": "testpassword123"
+    }
+
+
+@pytest.fixture
+async def authenticated_user(client, test_user_data, test_db):
+    """Create authenticated user and return token"""
+    # Register user
+    response = client.post("/api/v1/auth/register", json=test_user_data)
+    assert response.status_code == 200
+    
+    # Login user
+    login_data = {
+        "username": test_user_data["email"],
+        "password": test_user_data["password"]
+    }
+    response = client.post("/api/v1/auth/login", data=login_data)
+    assert response.status_code == 200
+    
+    token = response.json()["access_token"]
+    return {
+        "token": token,
+        "headers": {"Authorization": f"Bearer {token}"},
+        "user_data": test_user_data
+    }
+```
+
+### tests/test_api.py
+
+```python
+import pytest
+from fastapi.testclient import TestClient
+import io
+
+
+def test_root_endpoint(client):
+    """Test root endpoint"""
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "Welcome to InsightMate AI Backend" in response.json()["message"]
+
+
+def test_health_check(client):
+    """Test health check endpoint"""
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json()["status"] == "healthy"
+
+
+class TestAuthentication:
+    def test_register_user(self, client, test_user_data):
+        """Test user registration"""
+        response = client.post("/api/v1/auth/register", json=test_user_data)
+        assert response.status_code == 200
+        
+        data = response.json()
+        assert data["email"] == test_user_data["email"]
+        assert data["username"] == test_user_data["username"]
+        assert "id" in data
+    
+    def test_register_duplicate_user(self, client, test_user_data):
+        """Test duplicate user registration"""
+        # Register first user
+        client.post("/api/v1/auth/register", json=test_user_data)
+        
+        # Try to register same user again
+        response = client.post("/api/v1/auth/register", json=test_user_data)
+        assert response.status_code == 400
+        assert "already exists" in response.json()["detail"]
+    
+    def test_login_user(self, client, test_user_data):
+        """Test user login"""
+        # Register user first
+        client.post("/api/v1/auth/register", json=test_user_data)
+        
+        # Login
+        login_data = {
+            "username": test_user_data["email"],
+            "password": test_user_data["password"]
+        }
+        response = client.post("/api/v1/auth/login", data=login_data)
+        assert response.status_code == 200
+        
+        data = response.json()
+        assert "access_token" in data
+        assert data["token_type"] == "bearer"
+    
+    def test_login_invalid_credentials(self, client):
+        """Test login with invalid credentials"""
+        login_data = {
+            "username": "invalid@example.com",
+            "password": "wrongpassword"
+        }
+        response = client.post("/api/v1/auth/login", data=login_data)
+        assert response.status_code == 401
+    
+    def test_get_current_user(self, client, authenticated_user):
+        """Test getting current user info"""
+        response = client.get(
+            "/api/v1/auth/me", 
+            headers=authenticated_user["headers"]
+        )
+        assert response.status_code == 200
+        
+        data = response.json()
+        assert data["email"] == authenticated_user["user_data"]["email"]
+
+
+class TestFiles:
+    def test_upload_csv_file(self, client, authenticated_user):
+        """Test CSV file upload"""
+        # Create a simple CSV file
+        csv_content = "name,age,city\nJohn,25,NYC\nJane,30,LA"
+        csv_file = io.StringIO(csv_content)
+        
+        response = client.post(
+            "/api/v1/files/upload",
+            files={"file": ("test.csv", csv_file, "text/csv")},
+            headers=authenticated_user["headers"]
+        )
+        assert response.status_code == 200
+        
+        data = response.json()
+        assert "session_id" in data
+        assert data["filename"] == "test.csv"
+        assert data["status"] == "processing"
+    
+    def test_upload_invalid_file_type(self, client, authenticated_user):
+        """Test uploading invalid file type"""
+        txt_content = "This is a text file"
+        txt_file = io.StringIO(txt_content)
+        
+        response = client.post(
+            "/api/v1/files/upload",
+            files={"file": ("test.txt", txt_file, "text/plain")},
+            headers=authenticated_user["headers"]
+        )
+        assert response.status_code == 400
+        assert "Unsupported file type" in response.json()["detail"]
+    
+    def test_get_recent_files(self, client, authenticated_user):
+        """Test getting recent files"""
+        response = client.get(
+            "/api/v1/files/recent",
+            headers=authenticated_user["headers"]
+        )
+        assert response.status_code == 200
+        
+        data = response.json()
+        assert "files" in data
+        assert "total_count" in data
+        assert isinstance(data["files"], list)
+
+
+class TestUsers:
+    def test_update_user(self, client, authenticated_user):
+        """Test updating user information"""
+        update_data = {
+            "full_name": "Updated Name"
+        }
+        
+        response = client.put(
+            "/api/v1/users/me",
+            json=update_data,
+            headers=authenticated_user["headers"]
+        )
+        assert response.status_code == 200
+        
+        data = response.json()
+        assert data["full_name"] == "Updated Name"
+    
+    def test_get_user_stats(self, client, authenticated_user):
+        """Test getting user statistics"""
+        response = client.get(
+            "/api/v1/users/me/stats",
+            headers=authenticated_user["headers"]
+        )
+        assert response.status_code == 200
+        
+        data = response.json()
+        expected_keys = [
+            "total_files", "total_rows", "models_built", 
+            "reports_generated", "storage_used", "storage_limit"
+        ]
+        for key in expected_keys:
+            assert key in data
+
+
+if __name__ == "__main__":
+    pytest.main(["-v"])
+```
+
+## Utility Scripts
+
+### scripts/create_indexes.py
+
+```python
+"""
+Script to create database indexes for better performance
+"""
+import asyncio
+from motor.motor_asyncio import AsyncIOMotorClient
+from app.config.settings import settings
+
+async def create_indexes():
+    """Create database indexes"""
+    client = AsyncIOMotorClient(settings.mongodb_url)
+    db = client[settings.mongodb_db_name]
+    
+    # User indexes
+    await db.users.create_index("email", unique=True)
+    await db.users.create_index("username", unique=True)
+    
+    # File indexes
+    await db.files.create_index("user_id")
+    await db.files.create_index("session_id", unique=True)
+    await db.files.create_index([("user_id", 1), ("created_at", -1)])
+    await db.files.create_index("status")
+    
+    print("Indexes created successfully")
+    client.close()
+
+if __name__ == "__main__":
+    asyncio.run(create_indexes())
+```
+
+### scripts/run_dev.py
+
+```python
+"""
+Development server script
+"""
+import uvicorn
+from app.config.settings import settings
+
+if __name__ == "__main__":
+    uvicorn.run(
+        "app.main:app",
+        host="127.0.0.1",
+        port=8000,
+        reload=True,
+        log_level="info" if settings.debug else "warning"
+    )
+```
+
+## Docker Configuration
+
+### Dockerfile
+
+```dockerfile
+FROM python:3.11-slim
+
+# Set work directory
+WORKDIR /app
+
+# Install system dependencies
+RUN apt-get update && apt-get install -y \
+    gcc \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Python dependencies
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Copy application code
+COPY . .
+
+# Create uploads directory
+RUN mkdir -p uploads
+
+# Expose port
+EXPOSE 8000
+
+# Run the application
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+```
+
+### docker-compose.yml
+
+```yaml
+version: '3.8'
+
+services:
+  backend:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      - MONGODB_URL=${MONGODB_URL}
+      - SECRET_KEY=${SECRET_KEY}
+      - DEBUG=True
+    volumes:
+      - ./uploads:/app/uploads
+      - .:/app
+    depends_on:
+      - mongodb
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+  mongodb:
+    image: mongo:7.0
+    ports:
+      - "27017:27017"
+    environment:
+      - MONGO_INITDB_ROOT_USERNAME=admin
+      - MONGO_INITDB_ROOT_PASSWORD=password123
+    volumes:
+      - mongodb_data:/data/db
+
+volumes:
+  mongodb_data:
+```
+
+## Running the Application
+
+### Local Development
+
+1. **Set up MongoDB Atlas**:
+   - Create a MongoDB Atlas account
+   - Create a cluster
+   - Get your connection string
+   - Update `.env` file with your MongoDB URL
+
+2. **Install dependencies**:
+   ```bash
+   pip install -r requirements.txt
+   ```
+
+3. **Create database indexes**:
+   ```bash
+   python scripts/create_indexes.py
+   ```
+
+4. **Run the development server**:
+   ```bash
+   python scripts/run_dev.py
+   # Or directly with uvicorn
+   uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+   ```
+
+5. **Access the API**:
+   - API Documentation: http://127.0.0.1:8000/api/v1/docs
+   - Health Check: http://127.0.0.1:8000/health
+
+### Using Docker
+
+```bash
+# Build and run with docker-compose
+docker-compose up --build
+
+# Or run just the backend (with external MongoDB)
+docker build -t insightmate-backend .
+docker run -p 8000:8000 --env-file .env insightmate-backend
+```
+
+### Running Tests
+
+```bash
+# Install test dependencies
+pip install pytest pytest-asyncio httpx
+
+# Run tests
+pytest tests/ -v
+
+# Run with coverage
+pip install pytest-cov
+pytest tests/ --cov=app --cov-report=html
+```
+
+## Frontend Integration
+
+Your existing frontend FileUploadZone component should work with this backend. The key endpoint it uses:
+
+```javascript
+const response = await fetch('http://127.0.0.1:8000/api/v1/files/upload', {
+  method: 'POST',
+  body: formData,
+  headers: {
+    'Authorization': `Bearer ${token}` // Add authentication
+  }
+});
+```
+
+## Production Deployment
+
+### Environment Variables for Production
+
+```env
+# Production settings
+DEBUG=False
+SECRET_KEY=your-super-secret-key-here
+MONGODB_URL=mongodb+srv://username:password@cluster.mongodb.net/?retryWrites=true&w=majority
+ALLOWED_ORIGINS=["https://yourdomain.com"]
+
+# Security
+ALGORITHM=HS256
+ACCESS_TOKEN_EXPIRE_MINUTES=30
+
+# File upload
+MAX_FILE_SIZE=100000000  # 100MB for production
+```
+
+### Additional Production Considerations
+
+1. **Security Headers**: Add security middleware
+2. **Rate Limiting**: Implement rate limiting
+3. **Logging**: Set up proper logging with external services
+4. **Monitoring**: Add health checks and monitoring
+5. **Load Balancing**: Configure for multiple instances
+6. **File Storage**: Consider cloud storage for file uploads
+7. **Database**: Use MongoDB Atlas or managed MongoDB service
+8. **SSL/TLS**: Enable HTTPS in production
+
+This complete FastAPI backend provides a solid foundation for your InsightMate AI application with proper authentication, file management, and MongoDB integration.

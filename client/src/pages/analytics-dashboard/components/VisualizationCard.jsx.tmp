@@ -1,0 +1,220 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { BarChart, Bar, LineChart, Line, PieChart, Pie, Cell, AreaChart, Area, ScatterChart, Scatter, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
+import { Card, CardHeader, CardTitle, CardContent } from '../../../components/ui/card';
+import { cn } from '../../../utils/cn';
+
+const VisualizationCard = ({ visual, isFullscreen = false }) => {
+  const containerRef = useRef(null);
+  const chartRef = useRef(null);
+  const [size, setSize] = useState({ width: 0, height: 300 });
+
+  useEffect(() => {
+    if (!containerRef.current) return;
+
+    const updateSize = () => {
+      const rect = containerRef.current.getBoundingClientRect();
+      setSize({
+        width: rect.width,
+        height: isFullscreen ? window.innerHeight * 0.8 : 300
+      });
+    };
+
+    updateSize();
+    window.addEventListener('resize', updateSize);
+    
+    const observer = new ResizeObserver(updateSize);
+    observer.observe(containerRef.current);
+
+    return () => {
+      window.removeEventListener('resize', updateSize);
+      observer.disconnect();
+    };
+  }, [isFullscreen]);
+
+  // Format values for display
+  const formatValue = (value) => {
+    if (typeof value !== 'number') return value;
+    if (Math.abs(value) >= 1e9) return (value / 1e9).toFixed(1) + 'B';
+    if (Math.abs(value) >= 1e6) return (value / 1e6).toFixed(1) + 'M';
+    if (Math.abs(value) >= 1e3) return (value / 1e3).toFixed(1) + 'K';
+    return value.toFixed(2);
+  };
+
+  // Chart colors
+  const colors = [
+    '#8884d8', '#82ca9d', '#ffc658', '#ff7300', '#ff0050',
+    '#00C49F', '#FFBB28', '#FF8042', '#a4de6c', '#d0ed57'
+  ];
+
+  const getColor = (index) => colors[index % colors.length];
+
+  const renderChart = () => {
+    // Validate data
+    if (!Array.isArray(visual.data) || visual.data.length === 0) {
+      return (
+        <div className="flex h-full items-center justify-center">
+          <span className="text-red-400">
+            {!Array.isArray(visual.data) ? 'Invalid data format' : 'No data available'}
+          </span>
+        </div>
+      );
+    }
+
+    const chartProps = {
+      width: size.width,
+      height: size.height,
+      margin: { top: 20, right: 30, left: 60, bottom: 60 }
+    };
+
+    const axisProps = {
+      x: {
+        dataKey: "name",
+        angle: -45,
+        textAnchor: "end",
+        height: 60,
+        label: { value: visual.xLabel, position: 'bottom', dy: 35 }
+      },
+      y: {
+        label: { value: visual.yLabel, angle: -90, position: 'left', dx: -40 },
+        tickFormatter: formatValue
+      }
+    };
+
+    switch (visual.type) {
+      case 'bar':
+      case 'histogram':
+        return (
+          <ResponsiveContainer>
+            <BarChart data={visual.data} {...chartProps}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#666" />
+              <XAxis {...axisProps.x} />
+              <YAxis {...axisProps.y} />
+              <Tooltip 
+                formatter={(value) => [formatValue(value), visual.yLabel]}
+                labelFormatter={(label) => [label, visual.xLabel]}
+              />
+              <Bar dataKey="value" maxBarSize={60}>
+                {visual.data.map((_, index) => (
+                  <Cell key={`cell-${index}`} fill={getColor(index)} />
+                ))}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        );
+
+      case 'line':
+        return (
+          <ResponsiveContainer>
+            <LineChart data={visual.data} {...chartProps}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#666" />
+              <XAxis {...axisProps.x} />
+              <YAxis {...axisProps.y} />
+              <Tooltip 
+                formatter={(value) => [formatValue(value), visual.yLabel]}
+                labelFormatter={(label) => [label, visual.xLabel]}
+              />
+              <Line 
+                type="monotone"
+                dataKey="value"
+                stroke={colors[0]}
+                strokeWidth={2}
+                dot={{ fill: colors[0], stroke: '#fff', strokeWidth: 2 }}
+                activeDot={{ r: 8 }}
+              />
+            </LineChart>
+          </ResponsiveContainer>
+        );
+
+      case 'pie':
+        return (
+          <ResponsiveContainer>
+            <PieChart>
+              <Pie
+                data={visual.data}
+                dataKey="value"
+                nameKey="name"
+                cx="50%"
+                cy="50%"
+                outerRadius="80%"
+                label={({ name, value }) => `${name}: ${formatValue(value)}`}
+              >
+                {visual.data.map((_, index) => (
+                  <Cell key={`cell-${index}`} fill={getColor(index)} />
+                ))}
+              </Pie>
+              <Tooltip formatter={formatValue} />
+            </PieChart>
+          </ResponsiveContainer>
+        );
+
+      case 'area':
+        return (
+          <ResponsiveContainer>
+            <AreaChart data={visual.data} {...chartProps}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#666" />
+              <XAxis {...axisProps.x} />
+              <YAxis {...axisProps.y} />
+              <Tooltip 
+                formatter={(value) => [formatValue(value), visual.yLabel]}
+                labelFormatter={(label) => [label, visual.xLabel]}
+              />
+              <Area
+                type="monotone"
+                dataKey="value"
+                stroke={colors[2]}
+                fill={colors[2]}
+                fillOpacity={0.3}
+              />
+            </AreaChart>
+          </ResponsiveContainer>
+        );
+
+      case 'card':
+        const value = visual.data[0]?.value;
+        return (
+          <div className="flex flex-col items-center justify-center h-full p-4">
+            <div className="text-gray-400 text-sm mb-2">{visual.xLabel}</div>
+            <div className="text-4xl font-bold text-center">
+              {typeof value === 'number' ? formatValue(value) : 'N/A'}
+            </div>
+            <div className="text-gray-400 text-sm mt-2">{visual.yLabel}</div>
+          </div>
+        );
+
+      default:
+        return (
+          <div className="flex h-full items-center justify-center">
+            <span className="text-red-400">Unsupported chart type</span>
+          </div>
+        );
+    }
+  };
+
+  return (
+    <Card 
+      ref={containerRef}
+      className={cn(
+        "w-full flex flex-col overflow-hidden",
+        isFullscreen ? "h-screen" : "min-h-[400px]"
+      )}
+    >
+      <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+        <CardTitle className="text-sm font-medium">
+          {visual.title || 'Unnamed Visualization'}
+        </CardTitle>
+      </CardHeader>
+      <CardContent 
+        className={cn(
+          "flex-1 flex flex-col relative",
+          "min-h-0 w-full pt-2"
+        )}
+      >
+        <div className="flex-1 w-full" ref={chartRef}>
+          {renderChart()}
+        </div>
+      </CardContent>
+    </Card>
+  );
+};
+
+export default VisualizationCard;

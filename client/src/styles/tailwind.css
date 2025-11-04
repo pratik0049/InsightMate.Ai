@@ -1,0 +1,151 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400&display=swap');
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* Core Colors - Light Mode */
+    --color-background: #F4F7FB; /* light blue-tinted neutral */
+    --color-foreground: #1A1A1A; /* near-black */
+    --color-border: #E5E7EB; /* light gray */
+    --color-input: #FFFFFF; /* white */
+    --color-ring: #005AE0; /* deep blue */
+    --color-card: #FFFFFF; /* white */
+    --color-card-foreground: #1A1A1A; /* near-black */
+    --color-popover: #FFFFFF; /* white */
+    --color-popover-foreground: #1A1A1A; /* near-black */
+    --color-muted: #F4F7FB; /* light blue-tinted neutral */
+    --color-muted-foreground: #6B7280; /* medium gray */
+
+    /* Brand Colors */
+    --color-primary: #005AE0; /* deep blue */
+    --color-primary-foreground: #FFFFFF; /* white */
+    --color-secondary: #F9A826; /* warm orange */
+    --color-secondary-foreground: #1A1A1A; /* near-black */
+    --color-accent: #2E2E2E; /* professional dark gray */
+    --color-accent-foreground: #FFFFFF; /* white */
+
+    /* Status Colors */
+    --color-success: #10B981; /* fresh green */
+    --color-success-foreground: #FFFFFF; /* white */
+    --color-warning: #F59E0B; /* amber */
+    --color-warning-foreground: #1A1A1A; /* near-black */
+    --color-error: #EF4444; /* clear red */
+    --color-error-foreground: #FFFFFF; /* white */
+    --color-destructive: #EF4444; /* clear red */
+    --color-destructive-foreground: #FFFFFF; /* white */
+
+    /* Surface Colors */
+    --color-surface: #FFFFFF; /* white */
+    --color-text-primary: #1A1A1A; /* near-black */
+    --color-text-secondary: #6B7280; /* medium gray */
+
+    /* Border Radius */
+    --radius: 8px;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      /* Core Colors - Dark Mode */
+      --color-background: #0F172A; /* deep slate */
+      --color-foreground: #F1F5F9; /* light slate */
+      --color-border: #334155; /* slate-700 */
+      --color-input: #1E293B; /* slate-800 */
+      --color-ring: #3B82F6; /* bright blue */
+      --color-card: #1E293B; /* slate-800 */
+      --color-card-foreground: #F1F5F9; /* light slate */
+      --color-popover: #1E293B; /* slate-800 */
+      --color-popover-foreground: #F1F5F9; /* light slate */
+      --color-muted: #334155; /* slate-700 */
+      --color-muted-foreground: #94A3B8; /* slate-400 */
+
+      /* Brand Colors - Dark Mode */
+      --color-primary: #3B82F6; /* bright blue */
+      --color-primary-foreground: #FFFFFF; /* white */
+      --color-secondary: #FBBF24; /* bright amber */
+      --color-secondary-foreground: #1F2937; /* gray-800 */
+      --color-accent: #A78BFA; /* bright purple */
+      --color-accent-foreground: #1E293B; /* slate-800 */
+
+      /* Status Colors - Dark Mode */
+      --color-success: #10B981; /* emerald */
+      --color-success-foreground: #FFFFFF; /* white */
+      --color-warning: #F59E0B; /* amber */
+      --color-warning-foreground: #1F2937; /* gray-800 */
+      --color-error: #F87171; /* bright red */
+      --color-error-foreground: #FFFFFF; /* white */
+      --color-destructive: #F87171; /* bright red */
+      --color-destructive-foreground: #FFFFFF; /* white */
+
+      /* Surface Colors - Dark Mode */
+      --color-surface: #1E293B; /* slate-800 */
+      --color-text-primary: #F1F5F9; /* light slate */
+      --color-text-secondary: #94A3B8; /* slate-400 */
+    }
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    font-family: 'Inter', sans-serif;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: 'Inter', sans-serif;
+  }
+
+  .font-mono {
+    font-family: 'JetBrains Mono', monospace;
+  }
+}
+
+@layer components {
+  .shadow-card {
+    box-shadow: 0 1px 3px rgba(0, 90, 224, 0.1), 0 1px 2px rgba(0, 90, 224, 0.06);
+  }
+
+  .shadow-modal {
+    box-shadow: 0 4px 6px rgba(0, 90, 224, 0.1);
+  }
+
+  .transition-smooth {
+    transition: all 150ms cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  .hover-scale {
+    @apply transition-smooth hover:scale-[1.02];
+  }
+}
+
+/* Custom dark scrollbars for overflow containers */
+@layer utilities {
+  .scrollbar-dark {
+    /* Firefox */
+    scrollbar-width: thin;
+    scrollbar-color: #374151 #111827; /* thumb gray-700, track gray-900 */
+  }
+
+  .scrollbar-dark::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  .scrollbar-dark::-webkit-scrollbar-track {
+    background: #111827; /* gray-900 */
+  }
+
+  .scrollbar-dark::-webkit-scrollbar-thumb {
+    background-color: #374151; /* gray-700 */
+    border-radius: 8px;
+    border: 2px solid #111827; /* blends with track */
+  }
+
+  .scrollbar-dark::-webkit-scrollbar-thumb:hover {
+    background-color: #4B5563; /* gray-600 */
+  }
+}

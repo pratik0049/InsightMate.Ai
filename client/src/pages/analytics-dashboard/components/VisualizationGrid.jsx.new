@@ -1,0 +1,227 @@
+import React, { useState, useEffect } from 'react';
+import { Responsive, WidthProvider } from 'react-grid-layout';
+import VisualizationCard from './VisualizationCard';
+import { motion, AnimatePresence } from 'framer-motion';
+import 'react-grid-layout/css/styles.css';
+import 'react-resizable/css/styles.css';
+import './VisualizationGrid.css';
+
+const ResponsiveGridLayout = WidthProvider(Responsive);
+
+const generateLayout = (visuals, existingLayout = []) => {
+  if (!Array.isArray(visuals)) {
+    console.warn('Invalid visuals array:', visuals);
+    return [];
+  }
+
+  // Convert existing layout to a map for quick lookup
+  const layoutMap = new Map(existingLayout.map(item => [item.i, item]));
+
+  // Keep track of occupied spaces
+  const occupiedSpaces = new Set();
+  existingLayout.forEach(item => {
+    for (let x = item.x; x < item.x + item.w; x++) {
+      for (let y = item.y; y < item.y + item.h; y++) {
+        occupiedSpaces.add(`${x},${y}`);
+      }
+    }
+  });
+
+  // Find first available position
+  const findAvailablePosition = (w, h) => {
+    let y = 0;
+    while (true) {
+      for (let x = 0; x <= 12 - w; x++) {
+        let canPlace = true;
+        for (let dx = 0; dx < w; dx++) {
+          for (let dy = 0; dy < h; dy++) {
+            if (occupiedSpaces.has(`${x + dx},${y + dy}`)) {
+              canPlace = false;
+              break;
+            }
+          }
+          if (!canPlace) break;
+        }
+        if (canPlace) {
+          // Mark space as occupied
+          for (let dx = 0; dx < w; dx++) {
+            for (let dy = 0; dy < h; dy++) {
+              occupiedSpaces.add(`${x + dx},${y + dy}`);
+            }
+          }
+          return { x, y };
+        }
+      }
+      y++;
+    }
+  };
+
+  return visuals.map(visual => {
+    if (!visual || !visual.id) {
+      console.warn('Invalid visual item:', visual);
+      return null;
+    }
+
+    const id = visual.id.toString();
+    
+    // If layout exists for this visual, keep it
+    if (layoutMap.has(id)) {
+      return layoutMap.get(id);
+    }
+
+    // Get default size based on chart type
+    const defaultSize = (() => {
+      switch (visual.type) {
+        case 'pie':
+          return { w: 6, h: 6 };
+        case 'card':
+          return { w: 3, h: 2 };
+        case 'bar':
+        case 'line':
+        case 'area':
+        default:
+          return { w: 6, h: 4 };
+      }
+    })();
+
+    // Find position for new chart
+    const { x, y } = findAvailablePosition(defaultSize.w, defaultSize.h);
+
+    return {
+      i: id,
+      x,
+      y,
+      w: defaultSize.w,
+      h: defaultSize.h,
+      minW: 3,
+      maxW: 12,
+      minH: 2,
+      maxH: 12,
+      static: false
+    };
+  }).filter(Boolean);
+};
+
+const VisualizationGrid = ({ visuals, layout: providedLayout, onLayoutChange, onUpdateVisual }) => {
+  const [mounted, setMounted] = useState(false);
+  const [layout, setLayout] = useState(() => {
+    if (providedLayout?.length > 0) {
+      return providedLayout;
+    }
+    return generateLayout(visuals, []);
+  });
+
+  const [resizing, setResizing] = useState(null);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    if (!mounted) return;
+
+    const existingIds = new Set(layout.map(item => item.i));
+    const newVisuals = visuals.filter(visual => !existingIds.has(visual.id.toString()));
+    
+    if (newVisuals.length > 0) {
+      console.log('Adding new visuals to layout:', newVisuals);
+      const newLayout = generateLayout(visuals, layout);
+      setLayout(newLayout);
+      onLayoutChange(newLayout);
+    }
+  }, [visuals, mounted, layout]);
+
+  const handleResizeStart = (layout, oldItem, newItem, placeholder, e, element) => {
+    setResizing(newItem.i);
+    const sizeIndicator = document.createElement('div');
+    sizeIndicator.className = 'size-indicator';
+    sizeIndicator.textContent = `${newItem.w} x ${newItem.h}`;
+    element.appendChild(sizeIndicator);
+  };
+
+  const handleResize = (layout, oldItem, newItem, placeholder, e, element) => {
+    if (resizing) {
+      const sizeIndicator = element.querySelector('.size-indicator');
+      if (sizeIndicator) {
+        sizeIndicator.textContent = `${newItem.w} x ${newItem.h}`;
+      }
+    }
+  };
+
+  const handleResizeStop = (layout, oldItem, newItem, placeholder, e, element) => {
+    const sizeIndicator = element.querySelector('.size-indicator');
+    if (sizeIndicator) {
+      sizeIndicator.remove();
+    }
+    setResizing(null);
+    
+    const updatedLayout = layout.map(item => ({
+      ...item,
+      static: false
+    }));
+    
+    setLayout(updatedLayout);
+    onLayoutChange(updatedLayout);
+  };
+
+  const handleLayoutChange = (current, all) => {
+    const updatedLayout = current.map(item => ({
+      ...item,
+      static: false
+    }));
+    setLayout(updatedLayout);
+    onLayoutChange(updatedLayout);
+  };
+
+  return (
+    <div className="bg-gray-900 p-4 rounded-lg">
+      <h2 className="text-xl font-semibold mb-6 text-white">Dashboard</h2>
+      <AnimatePresence>
+        {mounted && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="visualization-grid-container"
+          >
+            <ResponsiveGridLayout
+              className="layout"
+              layouts={{ lg: layout }}
+              breakpoints={{ lg: 1200, md: 996, sm: 768, xs: 480 }}
+              cols={{ lg: 12, md: 10, sm: 6, xs: 4 }}
+              rowHeight={100}
+              containerPadding={[20, 20]}
+              margin={[20, 20]}
+              onLayoutChange={handleLayoutChange}
+              onResizeStart={handleResizeStart}
+              onResize={handleResize}
+              onResizeStop={handleResizeStop}
+              isDraggable={true}
+              isResizable={true}
+              useCSSTransforms={true}
+              compactType={null}
+              preventCollision={true}
+            >
+              {Array.isArray(visuals) && visuals.map((visual) => {
+                if (!visual || !visual.id) return null;
+                return (
+                  <div 
+                    key={visual.id.toString()} 
+                    className="visualization-container"
+                  >
+                    <VisualizationCard 
+                      visual={visual} 
+                      onUpdate={(updates) => onUpdateVisual(visual.id, updates)}
+                    />
+                  </div>
+                );
+              })}
+            </ResponsiveGridLayout>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+};
+
+export default VisualizationGrid;

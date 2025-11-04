@@ -1,0 +1,54 @@
+# Node / Vite
+client/node_modules/
+client/dist/
+client/build/
+client/.vite/
+client/.vercel/
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Env files
+.env
+.env.*
+server/.env
+client/.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+*.egg-info/
+.eggs/
+.python-version
+.venv/
+venv/
+ENV/
+
+# Test / coverage
+.coverage
+htmlcov/
+.pytest_cache/
+.mypy_cache/
+
+# Build artifacts
+server/*.sqlite3
+server/**/migrations/
+
+# App runtime data (local only)
+uploads/
+server/chat_store/
+server/chroma_db/
+
+# VS Code
+.vscode/
