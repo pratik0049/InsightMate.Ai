@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import axios from 'axios'; // MISSING IMPORT - This was causing the upload failure
+import api from '../../../utils/axios';
 import Icon from '../../../components/AppIcon';
 import Button from '../../../components/ui/Button';
 import { useNavigate } from 'react-router-dom';
@@ -64,7 +64,7 @@ const FileUploadZone = ({ onFileUpload, isUploading, setIsUploading }) => {
       const formData = new FormData();
       formData.append('file', file);
       
-      const response = await axios.post('http://127.0.0.1:8000/api/files/upload/', formData, {
+      const response = await api.post('/api/files/upload/', formData, {
         headers: { 
           'Content-Type': 'multipart/form-data' 
         },

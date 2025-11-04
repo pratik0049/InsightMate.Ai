@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import axios from 'axios'; // MISSING IMPORT - This was also missing
+import api from '../../utils/axios';
 import Header from '../../components/ui/Header';
 import FileUploadZone from './components/FileUploadZone';
 import RecentFilesPanel from './components/RecentFilesPanel';
@@ -130,7 +130,7 @@ const HomeDashboard = () => {
         message: 'Cleaning your file...' 
       });
 
-      const response = await axios.post(`http://127.0.0.1:8000/api/files/clean/${fileId}`, {}, {
+      const response = await api.post(`/api/files/clean/${fileId}`, {}, {
         timeout: 60000 // 60 second timeout for cleaning
       });
       
@@ -143,7 +143,8 @@ const HomeDashboard = () => {
       });
       
       // Create download link (you might need to adjust this based on your backend setup)
-      const downloadUrl = `http://127.0.0.1:8000/api/files/download/${encodeURIComponent(response.data.cleaned_file_path)}`;
+  const base = api.defaults.baseURL || '';
+  const downloadUrl = `${base}/api/files/download/${encodeURIComponent(response.data.cleaned_file_path)}`;
       
       // Open in new tab or trigger download
       window.open(downloadUrl, '_blank');
