@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import Icon from '../../components/AppIcon';
 import api from '../../api/axios';
+import API_BASE from '../../utils/apiBase';
 
 const SignUp = () => {
   const navigate = useNavigate();
@@ -74,7 +75,8 @@ const SignUp = () => {
 
     setLoading(true);
     try {
-      const response = await api.post('/api/auth/register', {
+      const registerUrl = `${API_BASE || ''}/api/auth/register`;
+      const response = await api.post(registerUrl, {
         full_name: (formData.fullName || '').trim(),
         email: (formData.email || '').trim().toLowerCase(),
         password: formData.password
