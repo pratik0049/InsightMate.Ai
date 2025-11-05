@@ -401,10 +401,12 @@ async def get_file_columns(file_id: str):
                 # Normalize unexpected None/empty values
                 if not inferred or not isinstance(inferred, str):
                     inferred = "text"
-                column_types.append({"name": col, "type": inferred})
+                # Also include exact pandas dtype string for UI parity with cleaning interface
+                dtype_str = str(df[col].dtype)
+                column_types.append({"name": col, "type": inferred, "dtype": dtype_str})
             except Exception as col_err:
                 logger.warning(f"Column type detection failed for '{col}': {col_err}")
-                column_types.append({"name": col, "type": "text"})
+                column_types.append({"name": col, "type": "text", "dtype": str(df[col].dtype) if col in df.columns else "object"})
 
         return {"columns": column_types}
     except HTTPException:
@@ -517,6 +519,16 @@ async def create_visualization(request: dict):
 
         else:
             raise HTTPException(status_code=400, detail=f"Unsupported visualization type: {visual_type}")
+
+        # Filter out noisy pseudo-categories like 'Unknown'/'Error' (case-insensitive)
+        try:
+            data = [
+                d for d in data
+                if str(d.get("name", "")).strip().lower() not in ("unknown", "error")
+            ]
+        except Exception:
+            # Non-fatal; keep original data if filtering fails
+            pass
 
         # Sort data if requested
         if sort_order:

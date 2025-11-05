@@ -8,6 +8,86 @@ from pathlib import Path
 from typing import Dict, List, Tuple, Optional
 
 
+def _is_integer_like(series: pd.Series) -> bool:
+    """Return True if all non-null numeric values are integers (within a small tolerance)."""
+    s = pd.to_numeric(series, errors='coerce')
+    s = s.dropna()
+    if s.empty:
+        return False
+    return np.all(np.isclose(s, np.round(s)))
+
+
+def _infer_friendly_dtype(col: pd.Series) -> str:
+    """Infer a friendly dtype label for display: int, float, bool, datetime, category, text."""
+    try:
+        # Exact dtype checks first
+        if pd.api.types.is_bool_dtype(col):
+            return 'bool'
+        if pd.api.types.is_datetime64_any_dtype(col):
+            return 'datetime'
+        if pd.api.types.is_integer_dtype(col):
+            return 'int'
+        if pd.api.types.is_float_dtype(col):
+            # If float but all values are integer-like, show int
+            return 'int' if _is_integer_like(col) else 'float'
+
+        # Object or mixed: try to coerce
+        s_obj = col
+        # Try numeric
+        s_num = pd.to_numeric(s_obj, errors='coerce')
+        if s_num.notna().mean() >= 0.9:
+            return 'int' if _is_integer_like(s_num) else 'float'
+
+        # Try datetime
+        s_dt = pd.to_datetime(s_obj, errors='coerce', infer_datetime_format=True)
+        if s_dt.notna().mean() >= 0.9:
+            return 'datetime'
+
+        # Heuristic category vs text based on cardinality
+        non_null = s_obj.dropna().astype(str)
+        n = len(non_null)
+        nunique = non_null.nunique() if n else 0
+        if n and (nunique <= 50 or nunique / max(1, n) <= 0.5):
+            return 'category'
+        return 'text'
+    except Exception:
+        return str(col.dtype)
+
+
+def _friendly_dtypes_map(df: pd.DataFrame) -> Dict[str, str]:
+    return {str(c): _infer_friendly_dtype(df[c]) for c in df.columns}
+
+
+def _coerce_obvious_types_for_profile(df: pd.DataFrame) -> pd.DataFrame:
+    """Coerce object columns that are obviously numeric or datetime for accurate dtype reporting.
+    - If >=80% of non-empty values parse to numeric -> convert to numeric
+      - If numeric values are integer-like, cast to nullable Int64
+    - Else if >=80% parse to datetime -> convert to datetime
+    This avoids showing dates as object and ints as float when possible without imputing.
+    """
+    out = df.copy()
+    for c in list(out.columns):
+        try:
+            s = out[c]
+            if s.dtype == object:
+                # Try numeric coercion
+                s_num = pd.to_numeric(s, errors='coerce')
+                if s_num.notna().mean() >= 0.8:
+                    # If integer-like, use pandas nullable Int64 dtype
+                    if s_num.dropna().pipe(lambda x: np.all(np.isclose(x, np.round(x)))):
+                        out[c] = s_num.round().astype('Int64')
+                    else:
+                        out[c] = s_num.astype('float64')
+                    continue
+                # Try datetime coercion
+                s_dt = pd.to_datetime(s, errors='coerce', infer_datetime_format=True)
+                if s_dt.notna().mean() >= 0.8:
+                    out[c] = s_dt
+        except Exception:
+            continue
+    return out
+
+
 def _normalize_columns(df: pd.DataFrame) -> Tuple[pd.DataFrame, List[str]]:
     actions: List[str] = []
     new_cols = []
@@ -77,7 +157,8 @@ def _clip_outliers_iqr(df: pd.DataFrame) -> Tuple[List[str], pd.DataFrame]:
                 upper = q3 + 1.5 * iqr
                 before = s.copy()
                 clipped = s.clip(lower=lower, upper=upper)
-                changed = int((before != clipped) & before.notna())
+                # Count how many non-null values were adjusted by clipping
+                changed = int(((before != clipped) & before.notna()).sum())
                 df[c] = clipped
                 if changed > 0:
                     actions.append(f"Clipped outliers in numeric column '{c}' using IQR (changed {changed} values)")
@@ -92,6 +173,7 @@ def clean_dataframe(df: pd.DataFrame, persist_path: Optional[Path] = None) -> Di
         "rows": int(df.shape[0]),
         "columns": int(df.shape[1]),
         "dtypes": {str(k): str(v) for k, v in df.dtypes.items()},
+        "friendly_dtypes": _friendly_dtypes_map(df),
         "missing_counts": {str(k): int(v) for k, v in df.isna().sum().items()},
         "duplicate_count": int(df.duplicated().sum()),
         "size": int(df.size),
@@ -162,6 +244,7 @@ def clean_dataframe(df: pd.DataFrame, persist_path: Optional[Path] = None) -> Di
         "rows": int(df.shape[0]),
         "columns": int(df.shape[1]),
         "dtypes": {str(k): str(v) for k, v in df.dtypes.items()},
+        "friendly_dtypes": _friendly_dtypes_map(df),
         "missing_counts": {str(k): int(v) for k, v in df.isna().sum().items()},
         "duplicate_count": int(df.duplicated().sum()),
     }
@@ -183,10 +266,13 @@ def clean_dataframe(df: pd.DataFrame, persist_path: Optional[Path] = None) -> Di
 
 
 def quick_profile(df: pd.DataFrame) -> Dict:
+    # Coerce obvious types to report accurate Python/pandas dtypes (int64/Int64, float64, datetime64[ns], bool, object)
+    df_types = _coerce_obvious_types_for_profile(df)
     return {
         "rows": int(df.shape[0]),
         "columns": int(df.shape[1]),
-        "dtypes": {str(k): str(v) for k, v in df.dtypes.items()},
+        "dtypes": {str(k): str(v) for k, v in df_types.dtypes.items()},
+        "friendly_dtypes": _friendly_dtypes_map(df),
         "missing_counts": {str(k): int(v) for k, v in df.isna().sum().items()},
         "duplicate_count": int(df.duplicated().sum()),
         "columns_list": [str(c) for c in df.columns],

@@ -166,6 +166,18 @@ const VisualizationCard = ({ visual = { type: 'bar', data: [], title: 'Chart', x
 
     const chartTypeForRender = visual.type || visual.visualType;
 
+    // Pre-filter out categories labeled as 'Unknown' or 'Error' (case-insensitive)
+    const filteredData = Array.isArray(visual.data)
+      ? visual.data.filter((item) => {
+          try {
+            const key = String(item?.name ?? '').trim().toLowerCase();
+            return key !== 'unknown' && key !== 'error';
+          } catch {
+            return true;
+          }
+        })
+      : [];
+
     // Table type renders from visual.table and doesn't require visual.data
     if (chartTypeForRender === 'table') {
       const cols = visual.table?.columns || [];
@@ -216,7 +228,7 @@ const VisualizationCard = ({ visual = { type: 'bar', data: [], title: 'Chart', x
       );
     }
 
-    if (visual.data.length === 0) {
+    if (visual.data.length === 0 || filteredData.length === 0) {
       console.warn('No data available for visualization');
       return (
         <div className="flex h-full items-center justify-center">
@@ -270,7 +282,7 @@ const VisualizationCard = ({ visual = { type: 'bar', data: [], title: 'Chart', x
     const showPercent = (chartType === 'pie')
       ? (opts.showPercentOfTotal !== false) // default ON for pie
       : Boolean(opts.showPercentOfTotal);    // default OFF for others unless enabled
-    const { total, safe } = computeTotals(visual.data);
+  const { total, safe } = computeTotals(filteredData);
 
     switch (chartType) {
       case 'map': {
@@ -375,7 +387,7 @@ const VisualizationCard = ({ visual = { type: 'bar', data: [], title: 'Chart', x
         return (
           <div style={{ width: '100%', height: '100%', minHeight: '300px', position: 'relative' }}>
             <ResponsiveContainer>
-              <BarChart data={visual.data} margin={{ top: 20, right: 30, left: 70, bottom: 70 }}>
+              <BarChart data={filteredData} margin={{ top: 20, right: 30, left: 70, bottom: 70 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.5} />
                 <XAxis dataKey="name" tick={{ fill: '#cbd5e1', fontSize: 12 }} label={{ value: visual.xLabel || visual.xField, position: 'bottom', fill: '#cbd5e1', dy: 35 }} angle={-45} textAnchor="end" height={70} />
                 <YAxis tick={{ fill: '#cbd5e1', fontSize: 12 }} label={{ value: visual.yLabel || visual.yField, angle: -90, position: 'left', fill: '#cbd5e1', dx: -40 }} tickFormatter={formatValue} />
@@ -389,7 +401,7 @@ const VisualizationCard = ({ visual = { type: 'bar', data: [], title: 'Chart', x
                     </text>
                   )
                 } : false}>
-                  {visual.data.map((entry, index) => (
+                  {filteredData.map((entry, index) => (
                     <Cell key={`cell-${index}`} fill={visual.color || getBarColor(index)} fillOpacity={0.8} stroke={visual.color || getBarColor(index)} strokeWidth={1} />
                   ))}
                 </Bar>
@@ -401,7 +413,7 @@ const VisualizationCard = ({ visual = { type: 'bar', data: [], title: 'Chart', x
         return (
           <div className="w-full h-[300px]">
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={visual.data} margin={margin}>
+              <LineChart data={filteredData} margin={margin}>
                 <defs>
                   <linearGradient id="colorValue" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor={colorPalette[0]} stopOpacity={0.8} />
@@ -426,14 +438,14 @@ const VisualizationCard = ({ visual = { type: 'bar', data: [], title: 'Chart', x
           <div className="w-full h-[400px]">
             <ResponsiveContainer width="100%" height="100%" debounce={1}>
               <PieChart margin={margin}>
-                <Pie data={visual.data} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={120} innerRadius={60} paddingAngle={2} isAnimationActive={false} label={showLabels ? ({ name, value, percent, x, y }) => {
+                <Pie data={filteredData} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={120} innerRadius={60} paddingAngle={2} isAnimationActive={false} label={showLabels ? ({ name, value, percent, x, y }) => {
                   const parts = [formatValue(value)];
                   if (showPercent) parts.push(`${(percent * 100).toFixed(1)}%`);
                   return (
                     <text x={x} y={y} fill="#CBD5E1" fontSize={12} textAnchor="middle" dominantBaseline="central">{parts.join(' ')}</text>
                   );
                 } : false} labelLine={{ stroke: '#475569', strokeWidth: 1 }}>
-                  {visual.data.map((entry, index) => (
+                  {filteredData.map((entry, index) => (
                     <Cell key={`cell-${index}`} fill={getBarColor(index)} stroke="#1e293b" strokeWidth={2} />
                   ))}
                 </Pie>
@@ -451,14 +463,14 @@ const VisualizationCard = ({ visual = { type: 'bar', data: [], title: 'Chart', x
           <div className="w-full h-[400px]">
             <ResponsiveContainer width="100%" height="100%" debounce={1}>
               <PieChart margin={margin}>
-                <Pie data={visual.data} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={120} innerRadius={70} paddingAngle={2} isAnimationActive={false} label={showLabels ? ({ name, value, percent, x, y }) => {
+                <Pie data={filteredData} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={120} innerRadius={70} paddingAngle={2} isAnimationActive={false} label={showLabels ? ({ name, value, percent, x, y }) => {
                   const parts = [formatValue(value)];
                   if (showPercent) parts.push(`${(percent * 100).toFixed(1)}%`);
                   return (
                     <text x={x} y={y} fill="#CBD5E1" fontSize={12} textAnchor="middle" dominantBaseline="central">{parts.join(' ')}</text>
                   );
                 } : false} labelLine={{ stroke: '#475569', strokeWidth: 1 }}>
-                  {visual.data.map((entry, index) => (
+                  {filteredData.map((entry, index) => (
                     <Cell key={`cell-${index}`} fill={getBarColor(index)} stroke="#1e293b" strokeWidth={2} />
                   ))}
                 </Pie>
@@ -475,7 +487,7 @@ const VisualizationCard = ({ visual = { type: 'bar', data: [], title: 'Chart', x
         return (
           <div className="w-full h-[300px]">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={visual.data} margin={margin}>
+              <AreaChart data={filteredData} margin={margin}>
                 <defs>
                   <linearGradient id="colorGradient" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor={colorPalette[2]} stopOpacity={0.8} />
@@ -501,8 +513,8 @@ const VisualizationCard = ({ visual = { type: 'bar', data: [], title: 'Chart', x
             <ResponsiveContainer width="100%" height="100%">
               <ScatterChart margin={margin}>
                 <CartesianChartComponents />
-                <Scatter data={visual.data} fill={colorPalette[4]}>
-                  {visual.data.map((entry, index) => (
+                <Scatter data={filteredData} fill={colorPalette[4]}>
+                  {filteredData.map((entry, index) => (
                     <Cell key={`cell-${index}`} fill={getBarColor(index)} />
                   ))}
                 </Scatter>

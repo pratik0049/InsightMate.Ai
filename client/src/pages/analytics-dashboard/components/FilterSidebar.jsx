@@ -176,7 +176,8 @@ const FilterSidebar = ({ isOpen, onClose, columns = [], onAddVisual, selectedVis
         const fieldObj = {
           name: col.name,
           type: String(col.type).toLowerCase(),
-          displayName: `${col.name} (${col.type})`
+          dtype: col.dtype ? String(col.dtype) : undefined,
+          displayName: `${col.name} (${col.dtype ? col.dtype : col.type})`
         };
 
         allFields.push(fieldObj);
@@ -643,7 +644,7 @@ const FilterSidebar = ({ isOpen, onClose, columns = [], onAddVisual, selectedVis
                     </span>
                     <span className="text-gray-200 font-medium">{xField}</span>
                     <span className="text-gray-500 text-xs">
-                      ({columns.find(c => c.name === xField)?.type})
+                      ({columns.find(c => c.name === xField)?.dtype || columns.find(c => c.name === xField)?.type})
                     </span>
                   </motion.div>
                 )}
@@ -691,7 +692,7 @@ const FilterSidebar = ({ isOpen, onClose, columns = [], onAddVisual, selectedVis
                   </span>
                   <span className="text-gray-200 font-medium">{yField}</span>
                   <span className="text-gray-500 text-xs">
-                    ({columns.find(c => c.name === yField)?.type})
+                    ({columns.find(c => c.name === yField)?.dtype || columns.find(c => c.name === yField)?.type})
                   </span>
                 </motion.div>
               )}

@@ -378,7 +378,6 @@ def create_new_chat():
             "👋 Hey there! I'm your AI data analyst assistant.\n\n"
             "Upload your CSV or Excel file, and I'll help you:\n"
             "• Analyze trends and patterns\n"
-            "• Create beautiful visualizations\n"
             "• Answer questions about your data\n"
             "• Generate insights automatically\n\n"
             "What would you like to explore today?"
@@ -390,27 +389,43 @@ def create_new_chat():
     _persist_chat(chat_id)
     return chat_id
 
+def _read_csv_robust(path: Path) -> pd.DataFrame:
+    """Robust CSV reader for varied encodings and malformed lines."""
+    encodings = ["utf-8", "utf-8-sig", "cp1252", "latin1", "iso-8859-1"]
+    last_err: Exception | None = None
+    for enc in encodings:
+        try:
+            return pd.read_csv(path, encoding=enc)
+        except Exception as e:
+            last_err = e
+            continue
+    # Try python engine and skip bad lines
+    try:
+        return pd.read_csv(path, encoding="utf-8", engine="python", on_bad_lines="skip")
+    except Exception:
+        pass
+    # Final resort: replace undecodable bytes
+    try:
+        return pd.read_csv(path, encoding="utf-8", encoding_errors="replace")
+    except Exception as e:
+        raise last_err or e
+
+
 async def upload_file_to_chat(file: UploadFile):
     """Upload and process a file; try to initialize LLM agent, but don't fail if unavailable."""
     chat_id = str(uuid.uuid4())
     file_content = await file.read()
 
-    # Step 1: Load file into DataFrame (strict validation)
+    # Enforce a sane upload size (50MB) to avoid memory issues
     try:
-        if file.filename.endswith(".csv"):
-            df = pd.read_csv(io.BytesIO(file_content))
-        elif file.filename.endswith((".xls", ".xlsx")):
-            df = pd.read_excel(io.BytesIO(file_content))
-        else:
-            raise ValueError("Unsupported file type. Only CSV and Excel are supported.")
+        size_mb = len(file_content) / (1024 * 1024)
+        if size_mb > 50:
+            raise ValueError("File too large. Please upload a file under 50MB.")
+    except Exception:
+        # If length not available, continue; OS will guard
+        pass
 
-        if df.empty:
-            raise ValueError("Uploaded file is empty. Please upload a valid dataset.")
-    except Exception as e:
-        logger.exception(f"Error reading uploaded file: {e}")
-        raise ValueError(str(e))
-
-    # Step 2: Save file to disk for persistence
+    # Step 1: Persist file to disk first, then read robustly
     ensure_chat_dirs()
     safe_name = f"{chat_id}_{os.path.basename(file.filename)}"
     out_path = CHAT_UPLOAD_DIR / safe_name
@@ -419,6 +434,29 @@ async def upload_file_to_chat(file: UploadFile):
             fh.write(file_content)
     except Exception as e:
         logger.warning(f"Failed to persist uploaded file: {e}")
+
+    # Step 2: Load file into DataFrame using robust readers
+    try:
+        fname_l = (file.filename or "").lower()
+        if fname_l.endswith(".csv"):
+            df = _read_csv_robust(out_path)
+        elif fname_l.endswith((".xls", ".xlsx")):
+            try:
+                df = pd.read_excel(out_path)
+            except Exception:
+                # Fallback engine-less attempt
+                df = pd.read_excel(out_path)
+        else:
+            raise ValueError("Please upload a CSV or Excel file (.csv, .xlsx, .xls)")
+
+        if df is None or df.empty:
+            raise ValueError("Uploaded file is empty or unreadable. Please check the format/encoding.")
+    except ValueError:
+        # pass through known validation errors
+        raise
+    except Exception as e:
+        logger.exception(f"Error reading uploaded file: {e}")
+        raise ValueError("Failed to read the file. Try saving as UTF-8 CSV or a clean Excel file and upload again.")
 
     # Step 3: Best-effort LLM agent creation (non-fatal)
     agent = None
@@ -841,6 +879,37 @@ def process_chat_message(chat_id: str, message: str):
                 return noun
         return "records"
 
+    def _find_best_group_column(df: pd.DataFrame, phrase: str) -> str | None:
+        """Resolve a likely categorical grouping column matching the phrase."""
+        if not phrase:
+            return None
+        cols = list(df.columns)
+        # Prefer categorical-like columns
+        cat_cols = [c for c in cols if not pd.api.types.is_numeric_dtype(df[c])]
+        # 1) Direct match among all columns
+        for c in cols:
+            if str(c).lower() == str(phrase).strip().lower():
+                return c
+        # 2) Contains match among categorical columns
+        for c in cat_cols:
+            if str(phrase).strip().lower() in str(c).lower():
+                return c
+        # 3) Fuzzy best among categorical columns
+        if cat_cols:
+            candidates = difflib.get_close_matches(str(phrase).strip().lower(), [str(c).lower() for c in cat_cols], n=1, cutoff=0.6)
+            if candidates:
+                low = candidates[0]
+                for c in cat_cols:
+                    if str(c).lower() == low:
+                        return c
+        # 4) Fallback: any column that contains the words like city/department/category/etc.
+        keywords = ("city", "department", "dept", "category", "team", "group", "country", "region", "state", "segment", "market")
+        for c in cat_cols:
+            cl = str(c).lower()
+            if any(k in cl for k in keywords):
+                return c
+        return None
+
     def _simple_answer(df: pd.DataFrame, q: str, file_name: str) -> str | None:
         text = q.strip().lower()
 
@@ -1014,9 +1083,13 @@ def process_chat_message(chat_id: str, message: str):
                 col = _find_best_numeric_column(df, col_phrase)
             if not col:
                 return f"I couldn't find a column matching '{col_phrase}'."
-            if not _is_numeric_series(df[col]):
-                return f"Column '{col}' is not numeric; cannot compute total."
-            val = pd.to_numeric(df[col], errors='coerce').sum()
+            ser = pd.to_numeric(df[col], errors='coerce')
+            if ser.notna().sum() == 0:
+                return (
+                    f"I couldn't identify numeric values for column '{col}'. "
+                    f"If values include symbols or commas, please clean them or upload the cleaned file."
+                )
+            val = ser.sum()
             return f"Total {col} is {_format_num(val)}."
 
         # average / mean of a column (with or without 'of')
@@ -1030,9 +1103,13 @@ def process_chat_message(chat_id: str, message: str):
                 col = _find_best_numeric_column(df, col_phrase)
             if not col:
                 return f"I couldn't find a column matching '{col_phrase}'."
-            if not _is_numeric_series(df[col]):
-                return f"Column '{col}' is not numeric; cannot compute average."
-            val = pd.to_numeric(df[col], errors='coerce').mean()
+            ser = pd.to_numeric(df[col], errors='coerce')
+            if ser.notna().sum() == 0:
+                return (
+                    f"I couldn't identify numeric values for column '{col}'. "
+                    f"If values include symbols or commas, please clean them or upload the cleaned file."
+                )
+            val = ser.mean()
             return f"Average {col} is {_format_num(val)}."
 
         # "who/name ... with max/min <metric>" -> return names tied to the extreme metric
@@ -1093,6 +1170,48 @@ def process_chat_message(chat_id: str, message: str):
             except Exception:
                 return f"Couldn't compute the {extremum} for {metric_col}."
 
+        # "which <group> has (max|min|highest|lowest) <metric>" => group by and report the winning group
+        m = re.search(r"^(?:which|what)\s+([a-zA-Z0-9_\-\s]+?)\s+has\s+(?:the\s+)?(max(?:imum)?|highest|min(?:imum)?|lowest)\s+([a-zA-Z0-9_\-\s]+)$", text)
+        if m:
+            group_phrase = m.group(1).strip()
+            extremum = m.group(2).lower()
+            metric_phrase = m.group(3).strip()
+            group_col = _resolve_column(df, group_phrase) or _find_best_group_column(df, group_phrase)
+            metric_col = _resolve_column(df, metric_phrase) or _find_best_numeric_column(df, metric_phrase) or _find_best_numeric_column(df, text)
+            if not group_col:
+                return f"I couldn't find a grouping column matching '{group_phrase}'."
+            if not metric_col:
+                return (
+                    f"I couldn't identify a numeric column for '{metric_phrase}'. "
+                    f"If values are stored as text (e.g., '$1,234' or '1,234'), try removing symbols/commas and re-upload."
+                )
+            try:
+                ser = pd.to_numeric(df[metric_col], errors='coerce')
+                if ser.notna().sum() == 0:
+                    return (
+                        f"The column '{metric_col}' couldn't be interpreted as numeric. "
+                        f"Please ensure values are numbers (no currency symbols or thousands separators)."
+                    )
+                # Default aggregator: sum across the group (typical interpretation for sales/revenue-style questions)
+                grouped = ser.groupby(df[group_col]).sum()
+                grouped = grouped.dropna()
+                if grouped.empty:
+                    return "I couldn't compute that aggregation due to insufficient valid data."
+                if any(k in extremum for k in ("max", "highest")):
+                    val = grouped.max()
+                    winners = grouped[grouped == val].index.tolist()
+                    label = "maximum"
+                else:
+                    val = grouped.min()
+                    winners = grouped[grouped == val].index.tolist()
+                    label = "minimum"
+                # Prepare readable response
+                winner_preview = ", ".join(map(str, winners[:3]))
+                more = f" and {len(winners)-3} more" if len(winners) > 3 else ""
+                return f"{winner_preview}{more} {'has' if len(winners)==1 else 'have'} the {label} total {metric_col} at {_format_num(val)}."
+            except Exception:
+                return "I couldn't compute the requested grouped aggregation."
+
         # max / min (with or without 'of' and with trailing context)
         if any(k in text for k in ("max", "maximum", "highest", "min", "minimum", "lowest")):
             # Try to pull a column name from the text
@@ -1112,8 +1231,14 @@ def process_chat_message(chat_id: str, message: str):
             if not target_col:
                 target_col = _find_best_numeric_column(df, text)
             if target_col:
-                series = pd.to_numeric(df[target_col], errors='coerce') if _is_numeric_series(df[target_col]) else df[target_col]
+                # Try numeric coercion regardless of original dtype
+                series = pd.to_numeric(df[target_col], errors='coerce')
                 try:
+                    if series.notna().sum() == 0:
+                        return (
+                            f"I couldn't interpret values in '{target_col}' as numeric. "
+                            f"If the column contains text like '$1,234', try removing symbols/commas and re-upload."
+                        )
                     if any(k in text for k in ("max", "maximum", "highest")):
                         val = series.max()
                         return f"Maximum {target_col} is {_format_num(val)}."
@@ -1218,15 +1343,44 @@ def process_chat_message(chat_id: str, message: str):
                 f"Missing values: {total_null} ({pct:.2f}% of all cells). Top columns:\n" + "\n".join(lines)
             )
 
-        # dataset describe / summary
-        if any(k in text for k in ("describe", "summary", "stats")) and not any(k in text for k in ("of", "between")):
+        # dataset describe / summary -> return a table visualization using pandas describe()
+        if any(k in text for k in ("describe", "summary", "summarize", "summarise", "overview")) and not any(k in text for k in ("of", "between")):
             nums = _numeric_cols(df)
             cats = _categorical_cols(df)
-            desc = df[nums].describe().to_string() if nums else "(no numeric columns)"
-            return (
-                f"Rows: {df.shape[0]:,}, Columns: {df.shape[1]:,}. Numeric columns: {len(nums)}, Categorical: {len(cats)}.\n"
-                f"Numeric summary:\n{desc}"
-            )
+            if nums:
+                # Limit number of columns for readability
+                max_cols = 8
+                use_cols = nums[:max_cols]
+                desc_df = df[use_cols].apply(pd.to_numeric, errors='coerce').describe()
+                # Build table visualization: headers = [stat] + columns
+                headers = ["stat"] + [str(c) for c in use_cols]
+                rows = []
+                for stat_name in desc_df.index.tolist():
+                    row = [str(stat_name)]
+                    for c in use_cols:
+                        val = desc_df.at[stat_name, c]
+                        try:
+                            row.append(_format_num(val))
+                        except Exception:
+                            row.append(str(val))
+                    rows.append(row)
+                content = (
+                    f"Dataset summary (numeric). Rows: {df.shape[0]:,}, Columns: {df.shape[1]:,}. "
+                    f"Numeric: {len(nums)}, Categorical: {len(cats)}."
+                    + (" Showing first " + str(max_cols) + " numeric columns." if len(nums) > max_cols else "")
+                )
+                return {
+                    "content": content,
+                    "visualization": {
+                        "type": "table",
+                        "data": {"headers": headers, "rows": rows}
+                    }
+                }
+            else:
+                return (
+                    f"Rows: {df.shape[0]:,}, Columns: {df.shape[1]:,}. No numeric columns detected. "
+                    f"Categorical columns: {', '.join(map(str, cats[:20]))}{'...' if len(cats) > 20 else ''}."
+                )
 
         # info / dtypes
         if any(k in text for k in ("info", "dtypes", "data types", "types")) and not any(k in text for k in ("of",)):
@@ -1396,10 +1550,15 @@ def process_chat_message(chat_id: str, message: str):
         return None
 
     content = None
+    viz = None
     # Prefer lightweight answers first if agent is not available
     simple = _simple_answer(df, message, file_name)
     if simple:
-        content = simple
+        if isinstance(simple, dict):
+            content = simple.get("content", "")
+            viz = simple.get("visualization")
+        else:
+            content = simple
     elif agent is not None:
         # Try LLM agent
         try:
@@ -1435,7 +1594,7 @@ def process_chat_message(chat_id: str, message: str):
     ai_msg = {
         "type": "ai",
         "content": content,
-        "visualization": None,
+        "visualization": viz,
         "time": datetime.now().strftime("%H:%M")
     }
 
